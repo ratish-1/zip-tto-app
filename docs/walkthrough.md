@@ -69,3 +69,21 @@ An early model treated refund-adjusted sales as revenue. The cost sheet correcte
 **13. How did you verify the numbers?**
 
 [The pandas audit](../audit.py) uses the last copy per order ID and full city-level shift costs. It checks the results against DuckDB and the published [answer table](../results/answers.csv). All twelve matched. This checks consistency with the dataset, independently of any judging key.
+
+## Additional demo questions
+
+**14. What does customer segmentation tell you?**
+
+In Customers, the 8,968 buyers fall into five mutually exclusive groups. There were 1,281 one-time buyers, 1,720 inactive repeat buyers, 2,016 active high spenders, 1,240 other active frequent shoppers and 2,711 other repeat buyers. The separate trait counts overlap. Among all buyers, 1,252 repeat buyers used item discounts on at least half their purchases. This pattern does not establish causality. The randomized treatment was the delivery fee.
+
+**15. Where is advanced SQL used?**
+
+[Advanced SQL](../advanced.sql) computes the spend percentile with PERCENT_RANK, checks consecutive weekly purchases with LEAD, measures weekly changes with LAG, and computes cumulative contribution with SUM over a window. There is no follow-up for week eight, so its return rate is unknown. Operating results also appear in Financials.
+
+**16. Which strategy breaks even?**
+
+At full pilot scale and unchanged volume, a flat ₹25 fee leaves ₹237,663 of losses. If shifts also cost 15% less and demand is 15% higher, the combined scenario reaches ₹344,899 positive contribution. These are assumptions, not outcomes from the experiment. Test a demand decline in Simulator before recommending a change.
+
+**17. Can you estimate lifetime value from eight weeks?**
+
+Only as an illustration. The customer value control multiplies observed variable contribution per active buyer by the assumed probability of staying active in each future period. The finite horizon excludes acquisition costs, reactivation and fixed staffing. A credible lifetime estimate would need longer observation and validation of retention.

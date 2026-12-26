@@ -108,6 +108,40 @@ def make_pdf(scope, metrics, table):
         183,
         "Costs are allocated before filtering. Refunds reduce net GMV in the separate sales analysis.",
     )
+    if not table.empty:
+        total = table.Contribution.sum()
+        low = table["CM/order"].idxmin()
+        high = table["CM/order"].idxmax()
+        c.setFillColor("#3D367D")
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(32, 133, "Executive summary")
+        c.setFont("Helvetica", 11)
+        c.drawString(
+            32,
+            110,
+            f"Selected deliveries generated INR {total:,.0f} in contribution across {int(table.Orders.sum()):,} orders.",
+        )
+        if len(table) > 1:
+            c.drawString(
+                32,
+                90,
+                f"Contribution per order ranged from INR {table.loc[low,'CM/order']:.2f} in {low} to INR {table.loc[high,'CM/order']:.2f} in {high}.",
+            )
+        else:
+            c.drawString(
+                32,
+                90,
+                f"{low} recorded INR {table.loc[low,'CM/order']:.2f} in contribution per delivery.",
+            )
+        c.drawString(
+            32,
+            70,
+            (
+                "Review shift costs and test fee sensitivity before expanding."
+                if total < 0
+                else "Check for loss-making hours before expanding service."
+            ),
+        )
     c.save()
     return buf.getvalue()
 
@@ -166,6 +200,31 @@ def local(q, x, night, metrics, all_data=None, profiles=None):
     city = named[0] if named else None
     if re.search(r"\b(weather|sports|politics|movie|football)\b", q):
         return "I can only answer questions about the Zippto pilot."
+    if re.search(
+        "segments?|rfm|high spend|inactive|frequent buyer|one.time|discount use", q
+    ):
+        z = night[
+            night.city.isin(named or x.city.unique())
+            & night.experiment_group.isin(x.experiment_group)
+        ]
+        g, t = segment_summary(z)
+        return (
+            "Night buyers • all eight weeks • "
+            + ", ".join(sorted(z.city.unique()))
+            + "\n"
+            + " · ".join(f"{k} {r.Buyers:,.0f}" for k, r in g.iterrows())
+            + f"\n{t.promo_heavy.sum():,} repeat buyers used an item discount on at least half of their orders. Source: advanced.sql."
+        )
+    if re.search("break.even|minimum orders|needed to break even", q):
+        z = night[night.city.isin(named or x.city.unique())]
+        g = city_decisions(z)
+        return (
+            "Night pilot, both groups • each option holds the other inputs constant.\n"
+            + "\n".join(
+                f"{k}: ₹{r['Required fee']:.2f} fee at observed volume or {r['Minimum orders']:,.0f} orders at the observed fee."
+                for k, r in g.iterrows()
+            )
+        )
     if re.search(r"\b(sql|duckdb)\b", q):
         return "DuckDB SQL cleans the source records in model.sql and answers the twelve questions in answers.sql. Open Reports to inspect each query."
     if re.search(r"\b(duplicate|duplicates|utc|cleaning)\b", q):
@@ -312,3 +371,175 @@ def generate(q, context, history):
             for z in m.get("content", [])
             if z["type"] == "output_text"
         )
+
+
+def segment_summary(x):
+    data = pd.read_csv("results/segments.csv")
+    selected = data[
+        data.city.isin(x.city) & data.experiment_group.isin(x.experiment_group)
+    ]
+    g = selected.groupby("segment").sum(numeric_only=True)
+    report = pd.DataFrame(
+        {
+            "Buyers": g.buyers,
+            "Share %": 100 * g.buyers / g.buyers.sum(),
+            "Days since last order": g.total_recency / g.buyers,
+            "Orders per buyer": g.orders / g.buyers,
+            "Net GMV per buyer": g.net_gmv / g.buyers,
+            "CM per buyer": g.contribution / g.buyers,
+            "CM per order": g.contribution / g.orders,
+        }
+    )
+    return report.sort_values("Buyers", ascending=False).round(2), selected
+
+
+def night_trends(x):
+    # Weekly window statistics recomputed after filtering for pooled views.
+    y = x.groupby("wk")[["n", "cm"]].sum().sort_index()
+    weeks = y.reindex(range(1, 9))
+    y["Growth %"] = 100 * weeks.n.pct_change(fill_method=None)
+    y["Running CM"] = y.cm.cumsum()
+    y["CM per order"] = y.cm / y.n
+    return y.rename(columns={"n": "Orders", "cm": "Contribution"}).round(2)
+
+
+def compare_plans(x, paid_fee=25.0, saving=15, volume_change=15):
+    n = int(x.n.sum())
+    baseline = x.cm.sum()
+    fee = x.fees.sum() / n
+    aov = x.gmv.sum() / n
+    shifts = round(x.fixed.sum() / 2300)
+    if shifts < 1 or abs(shifts * 2300 - x.fixed.sum()) > 0.01:
+        raise ValueError("Select full store-nights to model fixed costs.")
+    rows = []
+    for label, price, cut, growth in [
+        ("Observed", fee, 0, 0),
+        ("Paid delivery", paid_fee, 0, 0),
+        ("Lower shift cost", fee, saving, 0),
+        ("Demand change", fee, 0, volume_change),
+        ("Combined", paid_fee, saving, volume_change),
+    ]:
+        cost = 2300 * (1 - cut / 100)
+        vol, margin, be = scenario(
+            n,
+            shifts,
+            price,
+            aov,
+            x.discounts.sum() / n,
+            x.rider.sum() / n,
+            cost,
+            growth,
+            0,
+        )
+        rows.append(
+            [
+                label,
+                vol,
+                price,
+                cost,
+                margin,
+                margin - baseline,
+                margin / vol,
+                max(0, price - margin / vol),
+                be,
+            ]
+        )
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "Plan",
+            "Orders",
+            "Fee",
+            "Shift cost",
+            "Contribution",
+            "Change",
+            "CM per order",
+            "Break-even fee",
+            "Orders per shift needed",
+        ],
+    ).set_index("Plan")
+
+
+def city_decisions(x):
+    rows = []
+    for city, g in x.groupby("city"):
+        plans = compare_plans(g)
+        base = plans.loc["Observed"]
+        n = g.n.sum()
+        unit = (g.cm.sum() + g.fixed.sum()) / n
+        shifts = round(g.fixed.sum() / 2300)
+        required = math.ceil(g.fixed.sum() / unit) if unit > 0 else None
+        cut = max(0, -g.cm.sum() / shifts)
+        action = (
+            "Monitor service"
+            if base.Contribution >= 0
+            else (
+                "Test paid delivery"
+                if plans.loc["Paid delivery", "Contribution"] >= 0
+                else "Test lower shift costs"
+            )
+        )
+        rows.append(
+            [
+                city,
+                base["CM per order"],
+                base["Break-even fee"],
+                required,
+                max(0, required - n) if required is not None else None,
+                cut,
+                action,
+            ]
+        )
+    return (
+        pd.DataFrame(
+            rows,
+            columns=[
+                "City",
+                "CM per order",
+                "Required fee",
+                "Minimum orders",
+                "Extra orders",
+                "Saving per shift",
+                "Suggested test",
+            ],
+        )
+        .set_index("City")
+        .sort_values("CM per order")
+        .round(2)
+    )
+
+
+def sensitivity(x, fee, saving):
+    """Keep unit economics constant while varying the fee and order volume."""
+    n = x.n.sum()
+    unit = (x.cm.sum() + x.fixed.sum() - x.fees.sum()) / n
+    costs = x.fixed.sum() * (1 - saving / 100)
+    fees = sorted(set([0.0, 15.0, 25.0, 35.0, float(fee)]))
+    rates = [-20, -10, 0, 10, 20]
+    matrix = pd.DataFrame(
+        {
+            f"₹{f:.2f}": [
+                round((unit + f) * round(n * (1 + r / 100)) - costs) for r in rates
+            ]
+            for f in fees
+        },
+        index=[f"{r:+d}%" for r in rates],
+    )
+    return matrix.rename_axis("Demand")
+
+
+def hindi_guidance(q, business, x):
+    if business:
+        if re.search("सेगमेंट|ग्राहक|segment", q):
+            g, _ = segment_summary(x)
+            return f"चुने गए शहरों और समूहों में आठ हफ्तों के दौरान रात में {g.Buyers.sum():,} ग्राहकों ने खरीदारी की। इनमें से {g.loc['One purchase','Buyers'] if 'One purchase' in g.index else 0:,} ने सिर्फ एक बार ऑर्डर किया।"
+        if re.search("ऑर्डर|लाभ|कमाई|घाटा|नुकसान|मार्जिन", q):
+            return f"मौजूदा फ़िल्टर के अनुसार {x.n.sum():,} ऑर्डर हुए। प्रति ऑर्डर योगदान ₹{x.cm.sum()/x.n.sum():.2f} था। ऋणात्मक राशि का मतलब घाटा है।"
+        return "चुने हुए फ़िल्टर के लिए ऑर्डर या मार्जिन पूछें। रात के ग्राहकों के लिए ‘ग्राहक’ लिखें।"
+    if re.search("रिफंड|रिफ़ंड|वापस|खराब|refund", q):
+        return "मूल ऐप में ऑर्डर खोलकर समस्या दर्ज करें। बिल और फ़ोटो संभालकर रखें। रिफंड की पुष्टि केवल विक्रेता कर सकता है।"
+    if re.search("रद्द|कैंसल|cancel", q):
+        return "मूल ऐप में ऑर्डर खोलें और रद्द करने का विकल्प देखें। इस डेमो से ऑर्डर रद्द नहीं किया जा सकता।"
+    if re.search("पेमेंट|भुगतान|पैसे|payment", q):
+        return "बिल और बैंक स्टेटमेंट मिलाएँ। दो बार भुगतान होने पर बैंक या विक्रेता से संपर्क करें। किसी को OTP या PIN न दें।"
+    return "ऑर्डर की स्थिति मूल ऐप में देखें। इस डेमो में लाइव ट्रैकिंग उपलब्ध नहीं है। आप रिफंड, भुगतान या ऑर्डर रद्द करने के बारे में भी पूछ सकते हैं।"

@@ -158,3 +158,7 @@ for city, idx in u.groupby("city").groups.items():
 pd.DataFrame(
     city_tests, columns=["city", "metric", "control", "free", "delta", "lo", "hi", "p"]
 ).to_csv(out / "cities.csv", index=False)
+
+from advanced import export_advanced
+
+export_advanced(db)

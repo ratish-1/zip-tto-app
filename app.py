@@ -5,6 +5,12 @@ import altair as alt
 import pandas as pd
 import numpy as np
 from insights import (
+    sensitivity,
+    hindi_guidance,
+    compare_plans,
+    city_decisions,
+    segment_summary,
+    night_trends,
     summary,
     scenario,
     forecast,
@@ -464,6 +470,21 @@ elif i == 1:
     grid(summary(y, "band"))
     st.subheader("Hourly economics · selected hours")
     grid(summary(x, "hr"))
+    st.subheader("Weekly growth and cumulative contribution")
+    progress = night_trends(x)
+    st.line_chart(progress["Running CM"], color=blue)
+    grid(progress)
+    st.caption(
+        "Growth compares orders to the previous calendar week if selected. Running contribution sums the selected weeks only."
+    )
+    download(progress, "weekly-growth")
+    with st.expander(
+        "SQL results by city · all eight weeks of night orders, both groups"
+    ):
+        trends = pd.read_csv("results/weekly_trends.csv")
+        trends = trends[trends.city.isin(x.city)]
+        grid(trends.round(2))
+        download(trends, "city-trends")
 elif i == 2:
     city = summary(x, "city")
     bars(city, "city", "CM/order")
@@ -496,9 +517,48 @@ elif i == 2:
         ],
         columns=["lat", "lon", "color", "radius"],
     )
-    st.map(points, color="color", size="radius", zoom=4, height=360)
+    import pydeck as pdk
+
+    points["name"] = city.index
+    points["orders"] = city.Orders.map(lambda v: f"{v:,.0f}").values
+    points["unit"] = city["CM/order"].map(lambda v: f"₹{v:,.2f}").values
+    points["rgb"] = (
+        city["CM/order"]
+        .map(
+            lambda v: (
+                [214, 54, 80, 205]
+                if v < -25
+                else [220, 116, 49, 200] if v < 0 else [0, 137, 116, 210]
+            )
+        )
+        .tolist()
+    )
+    view = pdk.ViewState(
+        latitude=points.lat.mean(),
+        longitude=points.lon.mean(),
+        zoom=3.55 if len(points) > 1 else 6,
+    )
+    layer = pdk.Layer(
+        "ScatterplotLayer",
+        data=points,
+        get_position="[lon,lat]",
+        get_fill_color="rgb",
+        get_radius="radius",
+        radius_min_pixels=7,
+        radius_max_pixels=32,
+        pickable=True,
+    )
+    st.pydeck_chart(
+        pdk.Deck(
+            layers=[layer],
+            initial_view_state=view,
+            map_style="light",
+            tooltip={"text": "{name}\n{orders} orders\n{unit} per order"},
+        ),
+        height=390,
+    )
     st.caption(
-        "City centres are approximate. Circle area tracks orders. Red indicates losses and green indicates positive contribution."
+        "City centres are approximate. Circle area tracks orders. Hover or tap for details. Red marks losses over ₹25 per order, orange smaller losses and green nonnegative results."
     )
     st.subheader("Store detail")
     grid(summary(x, "store_id"))
@@ -515,6 +575,46 @@ elif i == 3:
             "Repeat rate": f"{100*repeat/buyers:.2f}%",
         }
     )
+    st.subheader("Customer segments")
+    st.caption(
+        "Night buyers only • Eight weeks ending 22 November 2026. Each buyer belongs to one segment."
+    )
+    segments, selected = segment_summary(x)
+    bars(segments.rename_axis("Segment"), "Segment", "Buyers")
+    grid(segments)
+    download(segments, "customer-segments")
+    with st.expander("How recency, frequency and spend define each group"):
+        st.write(
+            "Assign the first matching group. One purchase means exactly one delivery. Inactive repeat means multiple orders but none in the last 21 days. High spend covers remaining buyers in the top quarter of net GMV across the pilot. Frequent covers remaining buyers with at least four orders. Other repeat covers the rest."
+        )
+        st.write(
+            "Days since last order measures recency at the end of the pilot. Frequency counts delivered orders. Monetary value uses GMV less refunds. Thresholds are descriptive assumptions, held fixed across filters."
+        )
+    st.subheader("Overlapping buyer traits")
+    display(
+        {
+            "At least four orders": f"{selected.frequent.sum():,}",
+            "Inactive for 21 days": f"{selected.inactive.sum():,}",
+            "Frequent discount use": f"{selected.promo_heavy.sum():,}",
+        }
+    )
+    st.caption(
+        "These counts overlap. Frequent discount use means two or more orders and item discounts on at least half. This excludes the delivery fee waiver and does not establish dependence."
+    )
+    with st.expander("Customer value sensitivity"):
+        st.write(
+            "Estimate future contribution before store costs for one current night buyer over up to six more eight-week periods."
+        )
+        retention = st.slider("Assumed share retained per period (%)", 0, 100, 60, 5)
+        periods = st.slider("Future eight-week periods", 1, 6, 3)
+        base = (x.cm.sum() + x.fixed.sum()) / buyers
+        value = sum(base * (retention / 100) ** k for k in range(1, periods + 1))
+        st.metric(
+            "Expected future variable contribution per current buyer", f"₹{value:,.2f}"
+        )
+        st.caption(
+            f"Illustrative customer value, not measured lifetime profit. Assumes ₹{base:.2f} per active buyer per period, constant retention and no reactivation. Excludes acquisition costs and fixed shifts. Repeat rate is not a retention estimate."
+        )
     st.subheader("Weekly retention · % active")
     rows = [
         (f"W{j+1}", f"W{k+1}", int(m[j, j]), round(m[j, k] * 100 / m[j, j], 1))
@@ -537,6 +637,20 @@ elif i == 3:
         "Full experiment population • Night buyers averaged 3.439 day orders versus 3.437 for others. The observed difference does not establish causation."
     )
     download(data, "retention")
+    st.subheader("Next-week return rate")
+    ret = pd.read_csv("results/weekly_retention.csv")
+    ret = ret[
+        ret.city.isin(x.city)
+        & ret.experiment_group.isin(x.experiment_group)
+        & (ret.wk < 8)
+    ]
+    rates = ret.groupby("wk")[["active", "returned"]].sum()
+    rates["Returned %"] = (100 * rates.returned / rates.active).round(2)
+    grid(rates.rename_axis("Starting week"))
+    st.caption(
+        "Share of each week’s active buyers who ordered the following week. Week 8 has no follow-up."
+    )
+    download(rates, "weekly-returns")
 elif i == 4:
     r = pd.read_csv("results/experiment.csv").set_index("metric")
     display(
@@ -645,6 +759,41 @@ elif i == 5:
     )
 elif i == 6:
     shifts = 224 * x.city.nunique()
+    st.subheader("Compare operating plans")
+    st.caption(
+        "Each plan starts from the observed night orders in your cities. Changes below affect this comparison only."
+    )
+    left, middle, right = st.columns(3)
+    paid = left.number_input("Paid fee (₹)", 0.0, 50.0, 25.0, 1.0)
+    saving = middle.number_input("Shift cost saving (%)", 0, 50, 15, 1)
+    delta = right.number_input("Demand change (%)", -50, 50, 15, 1)
+    plans = compare_plans(x, paid, saving, delta)
+    bars(plans.round(2), "Plan", "Contribution")
+    grid(plans.round(2))
+    download(plans.round(2), "night-plans")
+    combined = plans.loc["Combined"]
+    (st.success if combined.Contribution >= 0 else st.warning)(
+        f"Combined plan • ₹{combined.Contribution:,.0f} contribution across {int(combined.Orders):,} orders. Change from observed ₹{combined.Change:+,.0f}."
+    )
+    st.caption(
+        "Paid delivery replaces the average fee for all orders. The other single changes affect shift cost or volume. Combined applies all three. Basket size, item discounts per order, rider costs per order and shift count stay constant. Price response is unknown."
+    )
+    st.subheader("How sensitive is the result to demand?")
+    matrix = sensitivity(x, paid, saving)
+    grid(matrix)
+    st.caption(
+        f"Eight-week contribution in rupees, rounded to whole amounts. Each column is a collected fee. Each row changes order volume from the observed level with {saving}% shift savings."
+    )
+    download(matrix, "demand-sensitivity")
+    st.subheader("Break-even options by city")
+    decisions = city_decisions(x)
+    grid(decisions)
+    st.caption(
+        "Each column describes a separate route to break-even at the observed baseline. Minimum orders covers eight weeks. Extra orders assume unchanged unit economics. Saving per shift assumes unchanged volume. Test paid delivery if ₹25 alone covers costs, otherwise test a cheaper shift. Check service quality before rollout."
+    )
+    download(decisions, "city-options")
+    st.divider()
+    st.subheader("Custom scenario")
     st.caption(
         "Adjust the average fee collected, costs, volume and basket size. Discounts per order and enabled store-nights remain fixed. Double counting refunds is avoided at the default setting."
     )
@@ -754,8 +903,18 @@ elif i == 7:
         if business
         else ["Where is my order?", "Refund help", "Cancel order"]
     )
+    st.caption(
+        "Hindi quick help • ऑर्डर, मार्जिन, ग्राहक, रिफंड, भुगतान. Hindi replies use local guidance."
+    )
+    if log:
+        suggestions = (
+            ["Show customer segments", "Break-even in Mumbai?", "What SQL is used?"]
+            if business
+            else ["Payment issue", "Talk to an agent", "रिफंड कैसे मिलेगा?"]
+        )
+        prompts = prompts + suggestions
     q = None
-    for col, title in zip(st.columns(3), prompts):
+    for col, title in zip(st.columns(3) * (len(prompts) // 3), prompts):
         if col.button(title, use_container_width=True):
             q = title
     if st.button("Clear chat"):
@@ -793,7 +952,10 @@ elif i == 7:
                 else support(q)
             )
             source = "Local"
-            if engine == "SmolLM2":
+            if re.search(r"[ऀ-ॿ]", q):
+                answer = hindi_guidance(q, business, x)
+                source = "स्थानीय सहायता"
+            elif engine == "SmolLM2":
                 source = "Reference"
                 if time.monotonic() - st.session_state.get("last_local", -30) < 5:
                     st.caption("Quick answer while the model cools down.")
@@ -814,7 +976,7 @@ elif i == 7:
                         model_lock().release()
                 else:
                     st.caption("Model busy. Showing the reference answer.")
-            if ai:
+            if ai and source == "Local":
                 if time.time() - st.session_state.get("last_ai", 0) < 6:
                     st.info("AI cooldown • showing local guidance.")
                 else:
@@ -847,6 +1009,10 @@ elif i == 7:
                 ]
             )
             del log[:-16]
+    if business and log:
+        st.markdown(
+            "[Source queries](https://github.com/ratish-1/zip-tto-app/blob/main/answers.sql) · [Customer and trend SQL](https://github.com/ratish-1/zip-tto-app/blob/main/advanced.sql)"
+        )
     for msg in log:
         with st.chat_message(msg["role"]):
             st.text(msg["content"])
@@ -899,6 +1065,10 @@ else:
     st.link_button(
         "Walkthrough and questions",
         "https://github.com/ratish-1/zip-tto-app/blob/main/docs/walkthrough.md",
+    )
+    st.link_button(
+        "Advanced SQL · RFM, retention and weekly trends",
+        "https://github.com/ratish-1/zip-tto-app/blob/main/advanced.sql",
     )
     answers = pd.read_csv("results/answers.csv")
     st.download_button(

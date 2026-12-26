@@ -1,5 +1,5 @@
 # Zippto Night Owl
-[Presentation walkthrough and 13 practice answers](docs/walkthrough.md) · [SQL](answers.sql) · [Independent audit](results/audit.csv)
+[Presentation walkthrough and 17 practice answers](docs/walkthrough.md) · [SQL](answers.sql) · [Independent audit](results/audit.csv)
 
 [Deploy on Render](https://render.com/deploy?repo=https://github.com/ratish-1/zip-tto-app)
 
@@ -15,6 +15,8 @@ End the blanket waiver and pilot lower overnight operating costs. Night contribu
 Use the sidebar to move between ten views. On mobile, open the arrow at the top left. Try **Simulator** to see how fees, basket size, order volume, refunds and shift costs affect the decision. **Reports** exports a PDF for your selected filters.
 
 ![Scenario controls and contribution results](docs/simulator.png)
+
+![Customer segments and repeat buyers](docs/customers.png)
 
 ## Ask Zippto
 
@@ -95,3 +97,12 @@ On Render select New > Blueprint, connect the repository and apply render.yaml. 
 ## Original project description
 
 ZipTTo is a modern application designed to deliver a fast, secure, and user-friendly digital experience. This repository contains the application source code, configuration, assets, and documentation.
+
+## Advanced analytics
+
+- **Customers** uses recency, frequency and monetary value (RFM) to group buyers. It also shows next-week returns and a finite-horizon customer value sensitivity calculation. Membership uses all eight pilot weeks. City and test-group filters select the displayed population.
+- **Financials** shows growth from the immediately preceding week and cumulative contribution. Expand the city breakdown for the full SQL series.
+- **Simulator** compares five plans and tests the impact of lower demand. The default changes of 15% higher volume and 15% lower shift costs are editable assumptions. City recommendations compare the ₹25 pilot fee with each location’s break-even point.
+- **Ask Zippto** supports questions such as “Show customer segments”, “Break-even in Mumbai?” and a limited set of Hindi prompts such as “कितने ऑर्डर हुए?” and “रिफंड कैसे मिलेगा?”. Hindi guidance uses deterministic local replies.
+
+Run `python advanced.py` with the raw v1.1 files to regenerate only the new aggregate tables. The full `python run.py` pipeline also runs this step. [advanced.sql](advanced.sql) creates temporary views after [model.sql](model.sql). Only grouped results are exported. See [segment totals](results/segments.csv), [weekly returns](results/weekly_retention.csv), [weekly city trends](results/weekly_trends.csv) and [demo questions](docs/walkthrough.md).
