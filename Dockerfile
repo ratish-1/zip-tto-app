@@ -2,7 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN --mount=type=secret,id=ca if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; pip install --no-cache-dir -r requirements.txt && useradd --create-home dashboard
-COPY --chown=dashboard:dashboard app.py .
+COPY --chown=dashboard:dashboard app.py insights.py .
 COPY --chown=dashboard:dashboard results/ results/
 USER dashboard
 ENV PORT=8501 STREAMLIT_BROWSER_GATHER_USAGE_STATS=false

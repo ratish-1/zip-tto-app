@@ -4,6 +4,51 @@
 [Read the CFO memo and evidence](Night-Owl.pdf) · [12 answers and SQL](results/answers.csv) · [Margin bridge](results/economics.csv) · [Experiment](results/experiment.csv)
 
 End the blanket waiver and pilot lower overnight operating costs. Night contribution was −₹21.52 per delivery. The waiver raised order frequency 14.85% while reducing variable night contribution by ₹12.48 per assignment. The randomized evidence covers pricing only.
+[Open the live dashboard](https://zippto-night-owl-null.onrender.com) · [Demo walkthrough](docs/guide.md)
+
+![Night Owl overview with weekly orders and contribution by city](docs/overview.png)
+
+## Explore the pilot
+
+Use the sidebar to move between ten views. On mobile, open the arrow at the top left. Try **Simulator** to see how fees, basket size, order volume, refunds and shift costs affect the decision. **Reports** exports a PDF for your selected filters.
+
+![Scenario controls and contribution results](docs/simulator.png)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A[Orders and cost inputs] --> B[DuckDB model.sql]
+    U[Assignments and stores] --> B
+    B --> C[Python analysis]
+    C --> D[Aggregate Parquet and CSV]
+    D --> E[Streamlit on Render]
+    E --> F[Interactive views and PDF]
+    E --> G[Local answers]
+    E -. Optional opt-in .-> H[OpenAI Responses]
+```
+
+## Data model
+
+```mermaid
+erDiagram
+    STORE ||--o{ DELIVERY : fulfills
+    ASSIGNMENT ||--o{ DELIVERY : groups
+    DELIVERY ||--o| REFUND : links
+    RIDER_RATE ||--o{ DELIVERY : prices
+    STORE { string store_id PK }
+    ASSIGNMENT { string customer_id PK }
+    DELIVERY {
+        string order_id PK
+        string customer_id FK
+        string store_id FK
+        int hr FK
+    }
+    REFUND { string order_id PK }
+    RIDER_RATE { int hour PK }
+```
+
+The analytical tables are rebuilt offline. The deployed image contains only dashboard code, dependencies and results. It cannot modify customer orders. Read [the methods, limitations and AI disclosure](docs/guide.md).
 
 ## Dashboard
 Use Python 3.12. Run the following from this directory.
