@@ -4,3 +4,4 @@
 !results/
 !results/**
 !insights.py
+!fetch_model.py

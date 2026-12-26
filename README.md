@@ -14,6 +14,12 @@ Use the sidebar to move between ten views. On mobile, open the arrow at the top 
 
 ![Scenario controls and contribution results](docs/simulator.png)
 
+## Ask Zippto
+
+Docker includes [SmolLM2 135M Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) (Apache 2.0) using [Bartowski's Q4_K_M quantization](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF) and [llama.cpp b5046](https://github.com/ggml-org/llama.cpp/releases/tag/b5046) (MIT). The Linux x86-64 image verifies checksums at build time. No model weights are stored in Git.
+
+Ask a question in Business advisor or Customer support. Python supplies the reference answer. The local language model uses constrained decoding to generate a next step from approved clauses. The constraint prevents invented numbers and unsupported service promises. It cannot answer arbitrary questions. Quick answers skip inference. An optional external provider enables open-ended explanations.
+
 ## Architecture
 
 ```mermaid
@@ -25,6 +31,7 @@ flowchart LR
     D --> E[Streamlit on Render]
     E --> F[Interactive views and PDF]
     E --> G[Local answers]
+    G --> H1[SmolLM2 suggested next steps]
     E -. Optional opt-in .-> H[OpenAI Responses]
 ```
 

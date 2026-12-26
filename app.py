@@ -1,4 +1,5 @@
-import os, time, re
+import os, time, re, subprocess, threading
+from pathlib import Path
 import streamlit as st
 import altair as alt
 import pandas as pd
@@ -15,7 +16,7 @@ from insights import (
 )
 
 st.set_page_config(page_title="Zippto • Night Owl", page_icon="🌙", layout="wide")
-teal, blue, red = "#009681", "#5278ed", "#df5c4c"
+teal, blue, red = "#008b88", "#6951db", "#df5366"
 st.markdown(
     """<style>
 [data-testid=stMainBlockContainer]{padding:3.8rem 4% 5rem;max-width:1520px}
@@ -23,15 +24,166 @@ st.markdown(
 [data-testid=stMetricValue]{font-weight:670;letter-spacing:-.04em;font-size:clamp(1.45rem,2vw,2rem)}
 h1,h2,h3{letter-spacing:-.04em}
 .brand{font:bold italic 32px system-ui;letter-spacing:-1.7px;color:#008d80;margin-bottom:1rem}
-.banner{background:linear-gradient(115deg,#112640,#154b58);color:white;padding:23px 28px;border-radius:18px;margin-bottom:16px}
-.banner b{color:#99efd6;letter-spacing:2px;font-size:11px}.banner h2{color:white;padding:8px 0;font-size:clamp(23px,3vw,34px)}
-.banner span{color:#d1e5ea;font-size:14px}
+.banner{background:radial-gradient(circle at 90% 4%,#9d88ff88 0 9%,transparent 9.2% 12%,#b3b1ff30 12.2% 17%,transparent 17.2%),linear-gradient(115deg,#191846,#4b3799 65%,#6553da);color:white;padding:23px 28px;border-radius:18px;margin-bottom:16px}
+.banner b{color:#74fddd;letter-spacing:2px;font-size:11px}.banner h2{color:white;padding:8px 0;font-size:clamp(23px,3vw,34px)}
+.banner span{color:#f1ecff;font-size:14px}
 [data-testid=stSidebar] [role=radiogroup] label{padding:4px 8px;border-radius:8px}
 [data-testid=stSidebar] [role=radiogroup] label:has(input:checked){background:#28b99924}
 @media(max-width:640px){.banner{padding:17px}[data-testid=stMetric]{padding:9px 15px}}
+
+.stApp{background:linear-gradient(125deg,#ececff,#f2f6ff 55%,#e3f8f5);background-attachment:fixed}
+[data-testid=stHeader]{background:transparent}
+[data-testid=stSidebar]{background:#e2e3fc}
+[data-testid=stMetric],[data-testid=stVerticalBlockBorderWrapper]:has(>div>div>[data-testid=stElementContainer] [data-testid=stVegaLiteChart]){background:#ffffffdf;box-shadow:0 5px 18px #41378b09}
+[data-testid=stMetric]{border-top:3px solid #7061d8}
+[data-testid=stMetricValue]{color:#272454}
+[data-testid=stSidebar] [role=radiogroup] label:has(input:checked){background:#ffffffbf}
+.brand{color:#503ab7}
+@media(prefers-color-scheme:dark){
+.stApp{background:linear-gradient(135deg,#121325,#18223a)}
+[data-testid=stSidebar]{background:#1e1c35}
+[data-testid=stMetric],[data-testid=stVerticalBlockBorderWrapper]:has([data-testid=stVegaLiteChart]){background:#20243f}
+[data-testid=stMetricValue],.brand{color:#e5dcff}
+[data-testid=stSidebar] [role=radiogroup] label:has(input:checked){background:#6651d655}}
 </style>""",
     unsafe_allow_html=True,
 )
+
+
+@st.cache_resource
+def model_lock():
+    return threading.Lock()
+
+
+def explain(question, reference, business):
+    binary = Path(os.getenv("OWL_BIN", "/opt/owl/llama-cli"))
+    weights = os.getenv("OWL_MODEL", "/opt/owl/mini.gguf")
+    # Limit generation to verified clauses. Never interpolate user input into grammar.
+    import json
+
+    if not business:
+        starts = [
+            "Keep your order receipt handy.",
+            "Protect your payment details.",
+            "Use the merchant's official help channel.",
+        ]
+        ends = [
+            " Share order details only with verified support.",
+            " Never send passwords or one-time codes.",
+            " Ask for a case number if the issue continues.",
+        ]
+        if "refund" in reference.lower() or "damaged" in reference.lower():
+            starts = [
+                "Keep photos of the item and packaging.",
+                "Save the receipt and request a review.",
+            ]
+            ends = [
+                " Ask which evidence the merchant needs.",
+                " Wait for the merchant to confirm eligibility.",
+            ]
+    elif "before store costs" in reference:
+        starts = ["Store costs erase the gains.", "More orders can dilute fixed costs."]
+        ends = [
+            " Check the hourly heatmap in Cities.",
+            " Use Simulator to test a lower shift cost.",
+            " Compare volumes by store.",
+        ]
+    elif "collected fee" in reference:
+        starts = [
+            "Higher fees can discourage orders.",
+            "The estimate assumes unchanged demand.",
+        ]
+        ends = [
+            " Try a lower order volume in Simulator.",
+            " Check the break-even curve before changing prices.",
+        ]
+    elif re.search("waiver|CFO|habit|experiment", question, re.I):
+        starts = [
+            "The waiver lift faded over time.",
+            "The trial measured pricing effects.",
+            "More orders did not guarantee better margins.",
+        ]
+        ends = [
+            " Compare early and late weeks in Experiment.",
+            " Test demand after the waiver ends.",
+            " Track contribution across all hours.",
+        ]
+    elif "forecast" in question.lower():
+        starts = [
+            "The projection assumes similar demand.",
+            "The observation window is short.",
+        ]
+        ends = [
+            " Review the interval in Forecast.",
+            " Check the forecast again after a price change.",
+        ]
+    else:
+        starts = [
+            "Compare daytime and overnight orders.",
+            "Check which cities drive the total.",
+            "Compare basket value and delivery costs.",
+        ]
+        ends = [
+            " Use Financials for the cost breakdown.",
+            " Review weekly volume in Overview.",
+            " Open Cities for store details.",
+        ]
+    grammar = (
+        "root ::= ("
+        + " | ".join(map(json.dumps, starts))
+        + ") ("
+        + " | ".join(map(json.dumps, ends))
+        + ")"
+    )
+
+    role = (
+        "Explain the business implication."
+        if business
+        else "Summarize the safe next step. Never promise an action or a refund."
+    )
+    text = re.sub(r"[<>|\x00-\x1f]", " ", question)[:160]
+    prompt = (
+        "<|im_start|>system\nYou explain a reference answer in one simple sentence. Use only facts in the reference. Do not add numbers. "
+        + role
+        + "<|im_end|>\n<|im_start|>user\nQuestion: "
+        + text
+        + "\nReference: "
+        + reference[:440]
+        + "<|im_end|>\n<|im_start|>assistant\n"
+    )
+    result = subprocess.run(
+        [
+            str(binary),
+            "-m",
+            weights,
+            "-c",
+            "768",
+            "-b",
+            "128",
+            "-t",
+            "1",
+            "-tb",
+            "1",
+            "-n",
+            "110",
+            "-no-cnv",
+            "--no-display-prompt",
+            "--temp",
+            "0",
+            "--grammar",
+            grammar,
+            "--no-escape",
+            "-p",
+            prompt,
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=35,
+        check=True,
+        env={"LD_LIBRARY_PATH": str(binary.parent), "LANG": "C.UTF-8"},
+    )
+    raw = result.stdout.decode("utf8", "ignore").split("[end of text]")[0].strip()
+    return raw if raw in {a + b for a in starts for b in ends} else ""
 
 
 @st.cache_data
@@ -211,6 +363,22 @@ if i == 0:
     with d, st.container(border=True):
         st.subheader("Contribution per order · ₹")
         bars(summary(x, "city"), "city", "CM/order")
+    with st.container(border=True):
+        st.subheader("When do people order?")
+        st.caption(
+            "Hourly demand in IST · hover over a point to see order count and margin."
+        )
+        hourly = summary(x, "hr").reset_index()
+        hourly["Hour"] = hourly.hr.map(lambda h: f"{h:02d}:00")
+        base = alt.Chart(hourly).encode(
+            x=alt.X("Hour:O", axis=alt.Axis(labelAngle=0), title=None),
+            y="Orders:Q",
+            tooltip=["Hour", "Orders", "CM/order", "AOV"],
+        )
+        chart(
+            base.mark_area(opacity=0.18, color=blue)
+            + base.mark_line(point=True, strokeWidth=3, color=blue)
+        )
     st.subheader("Performance alerts")
     if cm < 0:
         st.error(
@@ -502,6 +670,32 @@ elif i == 6:
             )
         ]
     )
+    st.subheader("What fee would cover the shift?")
+    target = fee - margin / volume
+    st.caption(
+        f"At {volume:,} orders, the break-even fee is ₹{max(target,0):.2f} per delivery. The dot shows your selection. This curve holds demand fixed."
+    )
+    fees = np.linspace(0, max(50, target + 5), 101)
+    curve = pd.DataFrame({"Fee": fees, "Contribution": margin + (fees - fee) * volume})
+    pos = alt.Chart(curve).encode(
+        x=alt.X("Fee:Q", title="Fee collected per delivery · ₹"),
+        y=alt.Y("Contribution:Q", title="Total contribution · ₹"),
+        tooltip=[
+            alt.Tooltip("Fee:Q", format=".2f"),
+            alt.Tooltip("Contribution:Q", format=",.0f"),
+        ],
+    )
+    zero = (
+        alt.Chart(pd.DataFrame({"y": [0]}))
+        .mark_rule(color=red, strokeDash=[4, 4])
+        .encode(y="y:Q")
+    )
+    dot = (
+        alt.Chart(pd.DataFrame({"Fee": [fee], "Contribution": [margin]}))
+        .mark_circle(size=170, color=teal)
+        .encode(x="Fee:Q", y="Contribution:Q", tooltip=["Fee", "Contribution"])
+    )
+    chart(pos.mark_line(color=blue, strokeWidth=3) + zero + dot)
     download(table, "scenario")
 elif i == 7:
     mode = st.radio(
@@ -511,16 +705,22 @@ elif i == 7:
     )
     business = mode == "Business advisor"
     available = bool(os.getenv("OPENAI_API_KEY"))
-    ai = available and st.toggle("Use OpenAI for this conversation", value=False)
+    engines = ["Quick answers"]
+    if Path(os.getenv("OWL_BIN", "/opt/owl/llama-cli")).is_file():
+        engines.insert(0, "SmolLM2")
+    if available:
+        engines.append("OpenAI")
+    engine = st.selectbox("Answer engine", engines)
+    ai = engine == "OpenAI"
     st.caption(
-        "Local answers use the pilot data and general guidance. No live order access. Never enter personal details."
-        + (
-            " AI mode sends questions, recent messages and summary data to OpenAI."
-            if available
-            else " Generative AI is not configured."
-        )
+        {
+            "SmolLM2": "SmolLM2 on this server combines verified phrases into a suggested next step. No live order access.",
+            "Quick answers": "Instant data lookups and general guidance. No live order access.",
+            "OpenAI": "Questions, recent messages and summary data go to OpenAI.",
+        }[engine]
+        + " Never enter personal details."
     )
-    log = st.session_state.setdefault(mode + str(ai) + (scope if business else ""), [])
+    log = st.session_state.setdefault(mode + engine + (scope if business else ""), [])
     prompts = (
         ["CFO summary", "Why Hyderabad?", "Raise fees by ₹10?"]
         if business
@@ -548,6 +748,27 @@ elif i == 7:
                         break
             answer = local(lookup, x, night, metrics) if business else support(q)
             source = "Local"
+            if engine == "SmolLM2":
+                source = "Reference"
+                if time.monotonic() - st.session_state.get("last_local", -30) < 5:
+                    st.caption("Quick answer while the model cools down.")
+                elif model_lock().acquire(blocking=False):
+                    try:
+                        st.session_state.last_local = time.monotonic()
+                        with st.spinner("SmolLM2 is writing a short explanation…"):
+                            note = explain(q, answer, business)
+                        if note:
+                            answer += "\n\nSmolLM2 · Suggested next step\n" + note
+                        else:
+                            st.caption(
+                                "The model response could not be verified. Showing the reference only."
+                            )
+                    except (OSError, subprocess.SubprocessError):
+                        st.info("Model unavailable. Showing the reference answer.")
+                    finally:
+                        model_lock().release()
+                else:
+                    st.caption("Model busy. Showing the reference answer.")
             if ai:
                 if time.time() - st.session_state.get("last_ai", 0) < 6:
                     st.info("AI cooldown • showing local guidance.")
