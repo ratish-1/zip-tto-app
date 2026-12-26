@@ -25,3 +25,22 @@ for page in a.sidebar.radio[0].options:
         assert "merchant" in a.text[-1].value
 assert scenario(10, 1, 0, 100, 0, 80, 2000, 0, 0)[2] is None
 assert make_pdf("All", {}, __import__("pandas").DataFrame()).startswith(b"%PDF")
+
+import pandas as pd
+from insights import local
+data=pd.read_parquet('results/cells.parquet')
+night=data[data.band=='Night']
+def ask(q):
+    return local(q,night,night,{},data)
+assert '₹-11.52' in ask('increase fee by ₹10')
+assert '₹-8.10' in ask('set fee to ₹25')
+assert '5,061' in ask('how many orders in Hyderabad')
+assert 'Mumbai' in ask('compare Bombay and Bangalore') and 'Bengaluru' in ask('compare Bombay and Bangalore')
+assert 'DuckDB' in ask('is SQL used')
+assert 'Hyderabad' in ask('Hyderabad refunds') and 'Mumbai' not in ask('Hyderabad refunds')
+assert 'merchant' in support('where is my refund?')
+assert 'weeks 1 to 8' in ask('week 10 orders')
+a.sidebar.radio[0].set_value('Overview').run()
+a.multiselect[0].select('Hyderabad').run()
+a.sidebar.button[0].click().run()
+assert a.metric[0].value=='29,343'

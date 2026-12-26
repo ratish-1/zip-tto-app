@@ -1,4 +1,6 @@
 # Zippto Night Owl
+[Presentation walkthrough and 13 practice answers](docs/walkthrough.md) · [SQL](answers.sql) · [Independent audit](results/audit.csv)
+
 [Deploy on Render](https://render.com/deploy?repo=https://github.com/ratish-1/zip-tto-app)
 
 [Read the CFO memo and evidence](Night-Owl.pdf) · [12 answers and SQL](results/answers.csv) · [Margin bridge](results/economics.csv) · [Experiment](results/experiment.csv)
@@ -66,12 +68,16 @@ Use Python 3.12. Run the following from this directory.
 Use Streamlit Community Cloud to deploy app.py from the public repository main branch. Choose Python 3.12. The app reads precomputed aggregates and counts of purchase patterns without customer IDs. Keep results/ intact. No raw CSV or key is required. Optional OPENAI_API_KEY belongs in Streamlit secrets only. Public AI use may incur costs, so enable it only with usage controls. The default chat provides filtered local lookups. Run python test_dashboard.py for the UI smoke test.
 
 ## Reproduce the analysis
+
+Run model.sql in DuckDB before answers.sql, or use the commands below. The audit independently checks all twelve answers.
+
 Extract the [official v1.1 archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797833337810-zippto_night_owl_v1.1.zip) beside model.sql. Keep this project README. Input zip SHA-256 is 51695f151f550dbf3268389acac242c2fae7973002977125c353b34df342946e.
 
     python -m pip install -r analysis-requirements.txt
     python check.py
     python run.py
     python verify.py
+    python audit.py
     python report.py
 
 check.py loads model.sql into DuckDB. run.py rebuilds the answer table, profiles, city economics, experiment and forecast. verify.py cross-checks with pandas. The report narrative is written specifically for v1.1. The SQL uses cost_sheet.json constants. Night means [00,04) IST. Week 1 starts 28 September 2026. Conversion is at least one delivered night order. Delta is waiver minus control. See page 4 for uncertainty and page 5 for AI disclosure.

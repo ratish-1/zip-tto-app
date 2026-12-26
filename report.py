@@ -13,7 +13,7 @@ def page(i,title,tag):
  text(407,798,tag,10,teal,True)
  text(40,750,title,24,ink,True)
  text(40,29,'ZIP PTO'.replace('ZIP PTO','ZIPPTO')+'    /    Dataset v1.1     +     INR     +     IST     /     28 Sep - 22 Nov 2026 unless noted',9)
- text(530,29,str(i)+' / 5',9)
+ text(530,29,str(i)+' / 7',9)
  y=716
 def h(s):
  global y
@@ -102,5 +102,40 @@ p('AI helped draft SQL, build the dashboard and write the experiment calculation
 p('A separate pandas pass reproduced the launch count, night count and repeat numerator. The dashboard test checked the default totals and Hyderabad after filtering. The full store charge reconciles to 896 x INR 2,300. Rate lift uses unrounded order counts divided by assignments.')
 h('What to test next')
 p('Hold out comparable zones from night operation, monitor substitution across hours, and follow both groups after incentives stop. Only the fee was randomized here. None of the four cities supplies a contemporaneous no-launch control.')
+check()
+page(6,'How to test the recommendation','06   /   SCENARIOS')
+h('What fee would cover the current shift cost?')
+p('The average night fee collected was INR 11.58. At the observed 29,343 deliveries, the simulator puts break-even at INR 33.10 per order. This exceeds the INR 25 control fee. Any price increase could also reduce volume.')
+g=pd.read_parquet('results/cells.parquet')
+g=g[g.band=='Night']
+n=g.n.sum()
+unit=(g.cm.sum()+g.fixed.sum()-g.fees.sum())/n
+def simulate(fee,growth):
+    vol=round(n*(1+growth))
+    cm=vol*(unit+fee)-g.fixed.sum()
+    return [f'{fee:.2f}',f'{growth:+.0%}',f'{vol:,}',f'{cm:,.0f}',f'{cm/vol:,.2f}']
+table(['Fee (INR)','Volume change','Orders','Total CM','CM / order'],[simulate(f,v) for f,v in [(g.fees.sum()/n,0),(25,0),(35,0),(35,-.10)]],[90,115,100,105,105])
+p('These scenarios hold discounts, basket size and unit costs constant. Each city still runs four night stores for 56 nights. The chart in Simulator shows how the result changes with the fee. No causal price elasticity estimate enters this calculation.')
+h('How much demand should operations plan for?')
+p('The rolling forecast compares one to four weeks of history. A one-week window gave the lowest mean absolute error on weeks 5 to 8. The ranges below use 1.96 times that model’s validation RMSE scaled by the square root of the forecast horizon.')
+import numpy as np
+weekly=g.groupby('wk').n.sum().to_numpy()
+err=np.sqrt(np.mean((weekly[4:]-weekly[3:-1])**2))
+table(['Week starting','Orders','Lower estimate','Upper estimate'],[[d,'3,538',f'{3538-1.96*err*np.sqrt(j):,.0f}',f'{3538+1.96*err*np.sqrt(j):,.0f}'] for j,d in enumerate(['23 Nov 2026','30 Nov 2026','7 Dec 2026','14 Dec 2026'],1)],[145,95,140,135])
+p('Four validation weeks cannot establish reliable coverage. The forecast assumes unchanged operating hours and fee mix. Refit after changing either policy.')
+check()
+page(7,'Evidence and reproducibility','07   /   VALIDATION')
+h('The SQL audit')
+p('DuckDB reads the source CSVs. The model.sql script converts time zones, removes duplicates, links refunds and allocates each night shift. The answers.sql script contains the 12 queries. The Reports page pairs each query with its result.')
+p('An independent pandas calculation used the last copy of each ID and charged full store costs by city. It reproduced all 12 SQL answers and the published answer table. This cross-check verifies the implementation against the supplied data. The official judging key was unavailable.')
+h('How to read the dashboard')
+p('Overview starts with night orders. Use the hourly graph to locate busy periods, then drill down by store. The city heatmap reports margin per order. A red cell indicates a loss. Reset filters to restore all cities and weeks with the night window selected.')
+p('Customers groups buyers by first observed night purchase. Repeat includes a second order in the same week. Retention measures the share of each cohort that returns in a later week. The experiment compares all assigned users, including people who never ordered.')
+h('Where the assistant can make mistakes')
+p('Ask Zippto computes reference answers from the pilot data. A trial with unconstrained SmolLM2 produced an incorrect fee calculation. The service now limits the model to approved suggestions and performs the arithmetic in Python. The reference remains available if the model times out.')
+p('Customer support provides general guidance only. It cannot access private accounts, locate riders or process refunds. Avoid entering personal information.')
+h('Open the supporting material')
+for name,url in [('Interactive dashboard','https://zippto-night-owl-null.onrender.com'),('SQL queries','https://github.com/ratish-1/zip-tto-app/blob/main/answers.sql'),('Audit results','https://github.com/ratish-1/zip-tto-app/blob/main/results/audit.csv'),('Walkthrough and questions','https://github.com/ratish-1/zip-tto-app/blob/main/docs/walkthrough.md')]:
+ text(40,y,name,11,teal,True);c.linkURL(url,(40,y-4,255,y+12));y-=20
 check()
 c.save()

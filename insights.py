@@ -114,6 +114,12 @@ def make_pdf(scope, metrics, table):
 
 def support(q):
     q = q.lower()
+    if re.search(r"refund|return|expired|damaged", q):
+        return "Only the merchant can confirm refund eligibility and timing. Open the order in the original app, report the issue and retain the receipt and photos. Avoid consuming damaged or expired items."
+    if re.search("cancel|change address", q):
+        return "Look for Edit or Cancel on the original order. If unavailable, contact the merchant. This demo cannot change your order."
+    if re.search("payment|charged|debit|upi", q):
+        return "Compare your bank statement with the receipt. Report duplicate charges to the merchant or payment provider. Never share an OTP, PIN or card details."
     for terms, answer in [
         (
             "late|delay|track|where|status|missing delivery",
@@ -145,21 +151,115 @@ def support(q):
     return "I can guide you on delivery delays, refunds, cancellations, charges and pilot hours. For a specific order, use the original merchant’s help channel."
 
 
-def local(q, x, night, metrics):
+def local(q, x, night, metrics, all_data=None, profiles=None):
     q = q.lower()
+    for alias, canonical in {
+        "bangalore": "bengaluru",
+        "blr": "bengaluru",
+        "bombay": "mumbai",
+        "gurgaon": "gurugram",
+        "hyd": "hyderabad",
+    }.items():
+        q = re.sub(r"\b" + alias + r"\b", canonical, q)
     cities = summary(night, "city")
-    city = next((k for k in cities.index if k.lower() in q), None)
-    if any(k in q for k in ["hello", "hey", "hi "]) or q == "hi":
-        return "Hi! Ask about the waiver, night margins, a city or the next four weeks."
-    if "refund" in q:
-        return f"Selected orders • ₹{x.refunds.sum():,.2f} refunded ({100*x.refunds.sum()/x.gmv.sum():.2f}% of GMV). Net GMV is ₹{x.gmv.sum()-x.refunds.sum():,.2f}."
-    if "revenue" in q:
-        return f"Selected revenue is ₹{x.revenue.sum():,.2f}, including delivery fees and 22% of discounted GMV."
-    if "fee" in q and re.search(r"\d", q):
-        inc = int(re.search(r"\d+", q)[0])
-        if "decreas" in q or "lower" in q:
-            inc = -inc
-        return f"Across all nights, changing the collected fee by ₹{inc} per order changes contribution by ₹{inc*night.n.sum():,.0f} at unchanged volume. CM/order becomes ₹{night.cm.sum()/night.n.sum()+inc:.2f}. Use Simulator to change demand."
+    named = [c for c in cities.index if c.lower() in q]
+    city = named[0] if named else None
+    if re.search(r"\b(weather|sports|politics|movie|football)\b", q):
+        return "I can only answer questions about the Zippto pilot."
+    if re.search(r"\b(sql|duckdb)\b", q):
+        return "DuckDB SQL cleans the source records in model.sql and answers the twelve questions in answers.sql. Open Reports to inspect each query."
+    if re.search(r"\b(duplicate|duplicates|utc|cleaning)\b", q):
+        return "Across 16 weeks, 102,224 raw timestamps were UTC. Removing 3,702 duplicate IDs and filtering out tests, cancellations and separate refund rows left 316,981 deliveries."
+    if re.search(r"\b(hello|hey|hi)\b", q):
+        return "Ask about city margins, delivery fees or weekly sales. Try ‘Compare Mumbai and Bengaluru’."
+    if re.search(r"fee", q) and re.search(r"\d", q):
+        vals = re.findall(r"[-+]?\d+(?:\.\d+)?", q)
+        if len(vals) != 1 or "%" in q:
+            return "Specify one rupee change, for example ‘Raise fees by ₹10’."
+        value = float(vals[0])
+        change = (
+            value - night.fees.sum() / night.n.sum()
+            if re.search(r"\b(to|at|is|of)\b", q)
+            else -abs(value) if re.search("decreas|lower|reduce|cut", q) else value
+        )
+        if named or re.search("day|week", q):
+            return "For a city-specific fee scenario use Simulator. It covers eight weeks of night orders."
+        if night.fees.sum() / night.n.sum() + change < 0:
+            return "That would make the average fee negative. Try a smaller cut."
+        return f"Across all nights, a ₹{change:+.2f} change in the average collected fee changes contribution by ₹{change*night.n.sum():+,.2f} at fixed volume. Margin becomes ₹{night.cm.sum()/night.n.sum()+change:.2f} per order."
+    week = re.search(r"week\s*(\d+)", q)
+    bands = [
+        v
+        for v in ["Night", "Day"]
+        if re.search(r"\b" + v.lower() + r"(?:time|s)?\b", q)
+    ]
+    if (
+        re.search(
+            "forecast|predict|waiver|experiment|habit|free delivery|lift|cfo|recommend",
+            q,
+        )
+        is None
+    ):
+        z = x
+        if all_data is not None:
+            z = all_data[
+                all_data.experiment_group.isin(x.experiment_group)
+                & all_data.city.isin(named or x.city.unique().tolist())
+                & all_data.band.isin(bands or x.band.unique().tolist())
+                & all_data.wk.isin([int(week[1])] if week else x.wk.unique())
+            ]
+        if z.empty:
+            return "No matching deliveries. The pilot covers launch weeks 1 to 8."
+        if (
+            named
+            or bands
+            or week
+            or re.search(
+                "refund|revenue|net gmv|compare|best|worst|rank|highest|lowest", q
+            )
+        ) and not (
+            "why" in q
+            and city
+            and not bands
+            and not week
+            and len(named) == 1
+            and len(x.wk.unique()) == 8
+            and set(x.band) == {"Night"}
+            and x.experiment_group.nunique() == 2
+        ):
+            group = "band" if len(bands) > 1 else "city"
+            result = []
+            for label, g in z.groupby(group):
+                n = g.n.sum()
+                repeat = ""
+                if profiles is not None and "repeat" in q:
+                    pp = profiles[
+                        profiles.city.isin(g.city)
+                        & profiles.experiment_group.isin(g.experiment_group)
+                    ]
+                    codes = set(g.wk + 8 * (g.band == "Night"))
+                    cnt = pp.pattern_list.map(lambda a: sum(int(j) in codes for j in a))
+                    repeat = f" Repeat {100*pp.buyers[cnt>=2].sum()/pp.buyers[cnt>0].sum():.2f}%."
+                result.append(
+                    (
+                        g.cm.sum() / n,
+                        f"{label} • {n:,} orders, ₹{g.gmv.sum():,.2f} GMV, ₹{g.gmv.sum()/n:.2f} AOV, ₹{g.cm.sum()/n:.2f} margin/order, {100*g.timely.sum()/n:.2f}% on time.{repeat}"
+                        + (
+                            f" Refunds ₹{g.refunds.sum():,.2f} ({100*g.refunds.sum()/g.gmv.sum():.2f}%). Net GMV ₹{g.gmv.sum()-g.refunds.sum():,.2f}. Revenue ₹{g.revenue.sum():,.2f}."
+                            if re.search("refund|revenue|net gmv", q)
+                            else ""
+                        ),
+                    )
+                )
+            return (
+                ", ".join(sorted(z.band.unique()))
+                + " • weeks "
+                + ", ".join(map(str, sorted(z.wk.unique())))
+                + " • "
+                + ", ".join(sorted(z.experiment_group.unique()))
+                + "\n"
+                + "\n".join(r[1] for r in sorted(result, reverse=True))
+            )
     if "forecast" in q or "predict" in q:
         return "The all-city baseline is 3,538 orders per week, or 14,152 over four weeks. Eight observed weeks leave substantial uncertainty."
     if any(i in q for i in ["waiver", "experiment", "habit", "free delivery", "lift"]):
@@ -171,9 +271,7 @@ def local(q, x, night, metrics):
             return "Select the city in Overview to see its repeat rate for the chosen period."
         c = cities.loc[city]
         return f"Night pilot • {city} recorded {c.Orders:,.0f} orders, ₹{c.AOV:,.2f} AOV and {c['On time %']:.2f}% on time. Total contribution was ₹{c.Contribution:,.0f}."
-    if city or any(
-        i in q for i in ["city", "cities", "worst", "best", "expand", "why", "loss"]
-    ):
+    if city or any(i in q for i in ["worst city", "best city", "expand", "night loss"]):
         city = city or (
             cities["CM/order"].idxmax()
             if "best" in q or "expand" in q

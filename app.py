@@ -208,12 +208,33 @@ pages = [
     "Reports",
 ]
 st.sidebar.markdown('<div class="brand">◔ Zippto</div>', unsafe_allow_html=True)
-page = st.sidebar.radio("Night Owl", pages, label_visibility="collapsed")
+
+
+def reset_filters():
+    for key in ["city", "experiment_group", "band", "wk"]:
+        st.session_state[key] = ["Night"] if key == "band" else []
+
+
+page = st.sidebar.radio("Night Owl", pages, label_visibility="collapsed", key="section")
+
+
+def jump():
+    st.session_state.section = st.session_state.jump_to
+
+
+st.markdown(
+    "<style>@media(min-width:761px){.st-key-jump_to{display:none}} @media(max-width:760px){[data-testid=stMainBlockContainer]{padding-top:3.6rem} [data-testid=stMetricValue]{font-size:1.45rem} .banner h2{font-size:22px}}</style>",
+    unsafe_allow_html=True,
+)
+st.selectbox(
+    "Jump to page", pages, index=pages.index(page), key="jump_to", on_change=jump
+)
 i = pages.index(page)
 st.sidebar.divider()
 x = allx
 b = profiles
 if i in [0, 1, 2, 3, 5, 6, 7, 9]:
+    st.sidebar.button("Reset filters", on_click=reset_filters, use_container_width=True)
     st.sidebar.caption("FILTERS   /   Empty includes all")
     for k, label in [
         ("city", "City"),
@@ -351,7 +372,14 @@ if i in [0, 7, 9]:
         "On time": f"{100*x.timely.sum()/n:.2f}%",
     }
 if i == 0:
+    st.info(
+        "Full pilot recommendation • End the blanket waiver. Night orders lost ₹21.52 each. Test fewer shifts in Hyderabad and Gurugram before expanding."
+    )
     display(metrics)
+    with st.expander("How to read the metrics"):
+        st.write(
+            "GMV is gross merchandise value before discounts and refunds. AOV divides GMV by deliveries. Margin deducts rider, packaging and allocated store costs from revenue. Repeat is the share of buyers with at least two deliveries in the selection. On time means delivered within the promise."
+        )
     st.caption(
         "Repeat counts buyers with at least two deliveries in this selection. Store costs are allocated before filtering."
     )
@@ -738,15 +766,32 @@ elif i == 7:
             st.warning("Remove private details and long numbers before asking.")
         else:
             lookup = q
-            if business and log and re.search("there|that city|its margin", q.lower()):
+            if (
+                business
+                and log
+                and re.search(
+                    "there|that city|its margin|its aov|how about|what about|and its",
+                    q.lower(),
+                )
+                and not any(c.lower() in q.lower() for c in night.city.unique())
+            ):
                 for msg in reversed(log):
                     found = next(
-                        (v for v in night.city.unique() if v in msg["content"]), None
+                        (
+                            v
+                            for v in night.city.unique()
+                            if v.lower() in msg["content"].lower()
+                        ),
+                        None,
                     )
                     if found:
                         lookup += " " + found
                         break
-            answer = local(lookup, x, night, metrics) if business else support(q)
+            answer = (
+                local(lookup, x, night, metrics, allx, profiles)
+                if business
+                else support(q)
+            )
             source = "Local"
             if engine == "SmolLM2":
                 source = "Reference"
@@ -843,6 +888,17 @@ else:
     st.link_button(
         "Read CFO memo and report",
         "https://github.com/ratish-1/zip-tto-app/blob/main/Night-Owl.pdf",
+    )
+    st.link_button(
+        "View all twelve DuckDB queries",
+        "https://github.com/ratish-1/zip-tto-app/blob/main/answers.sql",
+    )
+    st.download_button(
+        "Independent audit · CSV", open("results/audit.csv", "rb").read(), "audit.csv"
+    )
+    st.link_button(
+        "Walkthrough and questions",
+        "https://github.com/ratish-1/zip-tto-app/blob/main/docs/walkthrough.md",
     )
     answers = pd.read_csv("results/answers.csv")
     st.download_button(
