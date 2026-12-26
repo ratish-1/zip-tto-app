@@ -1,0 +1,7 @@
+*.csv
+!results/*.csv
+*.zip
+__pycache__/
+.streamlit/
+.env*
+.venv/
